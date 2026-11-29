@@ -522,8 +522,17 @@ Progress is saved in this browser: which trainers you have beaten, your record a
 | `tools/sim-test.js` | `node tools/sim-test.js 40` plays 40 bot-vs-bot matches headless and checks they end cleanly (no NaNs, no troops in the river) |
 | `img/` | Arena art (see *Arena art*): the Training Grounds and Cinder Keep centerpieces (transparent), scenery panels (793 × 1983) and the Cinder Keep battlefield (1024 × 1536) |
 | `BACKEND_HANDOFF.md` | The back-end handoff for Codex: a prompt to paste, the contract (tables, functions, JSON, error codes, Realtime policies, checklist) and how the whole game works |
+| `build-sites.py` | `python3 build-sites.py` writes `dist/kingdom-clash-google-sites.html`, the Google Sites launcher, from `dist/kingdom-clash-standalone.html` |
 | `build-artifact.py` | Bundles everything into one page, with the images baked in as data URIs: `python3 build-artifact.py OUT.html` (claude.ai Artifact), `--standalone` (a complete page), `--accounts-demo` (with the pretend back end; never published) |
 
 Built copies are in `dist/`: `kingdom-clash.html` (Artifact bundle) and `kingdom-clash-standalone.html` (open anywhere, works offline apart from the Google font, which falls back to a system font).
+
+## Google Sites (the launcher)
+
+`dist/kingdom-clash-google-sites.html` is for a Google Site. Google Sites shows an embed in a small frame that blocks fullscreen, so this file is a **launcher**: the Training Grounds art, the name and one **Play** button, which opens a new tab and writes the full game into it. If the browser blocks the tab, the launcher says so and offers **Play here instead** (the game in the frame). Closing or reloading the game's tab ends it; Play opens it again. Progress saves in each visitor's own browser, and the WardenChat account (cloud save, friends, wallet) connects there once its back end is live.
+
+To put it on a Google Site: open the file in a text editor, copy everything, then in Google Sites choose **Insert → Embed → Embed code**, paste it, and click **Next → Insert**. Drag the embed to the page's full width and about 700 px tall. The file is about 13.7 MB (the arena art is inside it), much larger than Wildcard Chess's; Google Sites documents no size limit for embed code, but if it refuses the paste, host `kingdom-clash-standalone.html` somewhere and link to it instead.
+
+Rebuild it after any change: `python3 build-artifact.py dist/kingdom-clash-standalone.html --standalone`, then `python3 build-sites.py`.
 
 The game saves your progress (everything in `kc.progress`) and the sound and music settings in the browser's local storage; once the backend is connected, a signed-in player's progress is also saved to their account.
