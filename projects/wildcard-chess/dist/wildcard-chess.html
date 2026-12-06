@@ -3922,7 +3922,21 @@ const Online = (() => {
   const q = s => document.querySelector(s);
   const POLL_MS = 1500;
   let game = null;          // the latest state for the game in progress (or waiting)
-  let timer = 0, polling = false, token = 0, count = 1, fog = false;
+  let timer = 0, polling = false, token = 0, count = 1, fog = false, deal = 'random';
+  /* How the armies are dealt: 'random' (each side its own secret wildcards), 'even' (both sides the same
+     wildcards on mirrored squares) or 'none' (normal chess). */
+  const DEALS = { random: 'Random', even: 'Even teams', none: 'Normal chess' };
+  const DEAL_NOTES = {
+    random: 'Each side gets its own wildcards. You can read yours; theirs stay secret.',
+    even: 'Both sides get the same wildcards on mirrored squares, so it\u2019s a fair fight and you both know the rules.',
+    none: 'Standard chess, no wildcards.',
+  };
+  const dealOf = st => (st && st.setup && DEALS[st.setup.deal] ? st.setup.deal : 'random');
+  function describe(st) {
+    const d = dealOf(st), n = st.setup.wild.w.length, fogTxt = st.setup.fog ? ', in the fog' : '';
+    if (d === 'none') return `normal chess${fogTxt}`;
+    return `${n} wildcard${n > 1 ? 's' : ''} each${d === 'even' ? ', the same for both sides' : ''}${fogTxt}`;
+  }
   const ERR = {
     wcc_no_such_game: 'No game has that code. Check it with your friend.',
     wcc_game_full: 'That game already has two players.',
@@ -3948,27 +3962,29 @@ const Online = (() => {
       box.innerHTML = `<div class="ol-wait"><p class="ol-k">Your game code</p><div class="ol-code" id="olCode">${game.code}</div>
         <button type="button" class="btn small" data-ol="copy"><span>Copy code</span></button>
         <p class="ol-note">Waiting for your friend. They open <b>Online</b>, choose <b>Join</b> and type this code.<span class="thinking"><i></i><i></i><i></i></span></p>
-        <p class="ol-note small">You'll play ${game.color === 'w' ? 'White' : 'Black'}, ${game.setup.wild.w.length} wildcard${game.setup.wild.w.length > 1 ? 's' : ''} each${game.setup.fog ? ', in the fog' : ''}.</p>
+        <p class="ol-note small">You'll play ${game.color === 'w' ? 'White' : 'Black'}: ${describe(game)}.</p>
         <button type="button" class="btn ghost small" data-ol="cancel"><span>Cancel</span></button></div>`;
       return;
     }
     const seg = (id, vals, cur) => `<div class="seg" id="${id}">${vals.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
     box.innerHTML = `<div class="ol-cols">
-      <div class="ol-card"><h3>Create a game</h3><p class="ol-note">You'll get a code to send a friend. The server deals both sides' wildcards.</p>
-        <div class="opt"><span class="opt-l">Wildcards each</span>${seg('olCount', [[1, '1'], [2, '2'], [3, '3']], count)}</div>
+      <div class="ol-card"><h3>Create a game</h3><p class="ol-note">You'll get a code to send a friend. The server deals both sides' armies.</p>
+        <div class="opt"><span class="opt-l">Armies</span>${seg('olDeal', Object.entries(DEALS), deal)}</div>
+        <p class="ol-note small ol-deal-note">${DEAL_NOTES[deal]}</p>
+        ${deal === 'none' ? '' : `<div class="opt"><span class="opt-l">Wildcards each</span>${seg('olCount', [[1, '1'], [2, '2'], [3, '3']], count)}</div>`}
         <div class="opt"><span class="opt-l">Fog of war</span>${seg('olFog', [[0, 'Off'], [1, 'On']], fog ? 1 : 0)}</div>
         <button type="button" class="btn primary" data-ol="create"><span>Create game</span></button></div>
       <div class="ol-card"><h3>Join a game</h3><p class="ol-note">Type the code your friend sent you.</p>
         <form id="olJoin" class="ol-join"><input id="olCodeIn" maxlength="5" autocomplete="off" spellcheck="false" placeholder="ABCDE" aria-label="Game code">
         <button class="btn primary" type="submit"><span>Join</span></button></form></div>
     </div>${msg ? `<p class="ol-err" role="alert">${esc(msg)}</p>` : ''}
-    <p class="ol-note small">Online games don't earn coins yet. Your wildcard's rules are shown to you; your friend's stay hidden, just like against the computer.</p>`;
+    <p class="ol-note small">Online games don't earn coins yet. With random wildcards, yours are shown to you and your friend's stay hidden, just like against the computer.</p>`;
   }
 
   /* ---------- talking to the server ---------- */
   function call(fn, p) { return Account.rpc(fn, p); }
   function create() {
-    call('wcc_online_create', { wildcards: count, fog, avatar: Look.current().avatar }).then(st => { game = st; render(); startPolling(); }, e => render(err(e)));
+    call('wcc_online_create', { wildcards: count, fog, avatar: Look.current().avatar, deal }).then(st => { game = st; render(); startPolling(); }, e => render(err(e)));
   }
   function join(code) {
     call('wcc_online_join', { code: code.trim().toUpperCase(), avatar: Look.current().avatar }).then(st => { game = st; begin(); }, e => render(err(e)));
@@ -4068,10 +4084,11 @@ const Online = (() => {
 
   function init() {
     document.addEventListener('click', e => {
-      const t = e.target.closest('[data-ol], #olCount button, #olFog button');
+      const t = e.target.closest('[data-ol], #olCount button, #olFog button, #olDeal button');
       if (!t) return;
       if (t.closest('#olCount')) { count = +t.dataset.v; render(); return; }
       if (t.closest('#olFog')) { fog = t.dataset.v === '1'; render(); return; }
+      if (t.closest('#olDeal')) { deal = t.dataset.v; render(); return; }
       const a = t.dataset.ol;
       if (a === 'create') create();
       else if (a === 'cancel') cancel();
@@ -4089,7 +4106,7 @@ const Online = (() => {
   /* Leaving the game screen for good. */
   function leave() { stop(); game = null; }
   return { init, render, moved, resign, leave, oppName, oppMember: () => !!(them() && them().member),
-    oppAvatar: () => (them() && AVATARS[them().avatar] ? them().avatar : 'king'), renderPresence, get active() { return !!game; } };
+    oppAvatar: () => (them() && AVATARS[them().avatar] ? them().avatar : 'king'), renderPresence, deal: () => dealOf(game), get active() { return !!game; } };
 })();
 
 /* Wildcard Chess: screens, the deal, games against the computer or a friend (pass & play), the Codex. */
@@ -4630,7 +4647,7 @@ const G = {
     this.legal = rulesMoves(this.s);
     const lv = LEVELS[this.level];
     $('#game').style.setProperty('--lv', this.mode === 'local' ? 'var(--gold)' : this.mode === 'online' ? 'var(--lv-easy)' : lv.color);
-    $('#modeChip').textContent = (this.mode === 'local' ? 'Pass & Play · 2 players' : this.mode === 'online' ? 'Online · vs a friend' : `vs ${lv.name} · ${lv.who}`) + (this.fog ? ' · Fog Mode' : '');
+    $('#modeChip').textContent = (this.mode === 'local' ? 'Pass & Play · 2 players' : this.mode === 'online' ? 'Online · vs a friend' + ({ even: ' · even teams', none: ' · normal chess' }[Online.deal()] || '') : `vs ${lv.name} · ${lv.who}`) + (this.fog ? ' · Fog Mode' : '');
     if (cfg.reveal) {
       this.board.clear();
       this.board.setPieces(this.s, { anim: false });
@@ -4662,7 +4679,7 @@ function hasOracle(c) { return !!(G.s && G.s.b.some(p => p && p.t === 'oracle' &
 /* Can the viewer read the rules of side c's wildcard type t? Own pieces, the Oracle, and (in a draft)
    every card that was offered to you, including the ones you passed to your opponent. */
 function seenInDraft(c, t) { const v = viewerSide(); return !!(G.known && G.known[v] && G.known[v].includes(t)) && v !== c; }
-function knowsType(c, t) { const v = viewerSide(); return !!G.over || v === c || hasOracle(v) || seenInDraft(c, t); }
+function knowsType(c, t) { const v = viewerSide(); return !!G.over || v === c || (G.wild[v] || []).includes(t) || hasOracle(v) || seenInDraft(c, t); }
 function canAct() {
   return !G.busy && !G.over && !G.intro && !G.passing && $('#curtain').hidden &&
     (G.mode === 'local' ? G.view === G.s.turn : G.s.turn === G.human);
@@ -4782,12 +4799,15 @@ function renderWildInfo() {
   const local = G.mode === 'local';
   const row = (t, c) => {
     const w = WILD[t], k = knowsType(c, t), tag = (local || G.over ? sideName(c) : c === G.human ? 'Yours' : 'Theirs') +
-      (k && !G.over && c !== viewerSide() ? (seenInDraft(c, t) ? ' · seen in draft' : ' · Oracle') : '');
+      (k && !G.over && c !== viewerSide() ? ((G.wild[viewerSide()] || []).includes(t) ? ' · same as yours' : seenInDraft(c, t) ? ' · seen in draft' : ' · Oracle') : '');
     return `<div class="wi ${k ? '' : 'theirs'}" style="--acc:${w.accent}"><div class="wi-art">${pieceSVG(t, c)}</div>
       <div><h4>${w.name}<small>${tag}</small></h4><p>${k ? w.desc : 'Unknown. Watch what it does.'}</p></div></div>`;
   };
   const first = local ? G.view : G.human;
-  const html = [first, opp(first)].map(c => G.wild[c].map(t => row(t, c)).join('')).join('');
+  // Even teams: a wildcard both sides hold is listed once, as "Both sides".
+  const both = t => G.wild[first].includes(t) && G.wild[opp(first)].includes(t);
+  const html = [first, opp(first)].map(c => G.wild[c].map(t => (!both(t) ? row(t, c) : c === first ? row(t, c).replace(/<small>[^<]*<\/small>/, '<small>Both sides</small>') : '')).join('')).join('') ||
+    '<p class="reveal-wait">Normal chess: no wildcards in this game.</p>';
   if ($('#wildInfo').innerHTML !== html) $('#wildInfo').innerHTML = html;
 }
 

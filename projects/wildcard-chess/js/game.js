@@ -536,7 +536,7 @@ const G = {
     this.legal = rulesMoves(this.s);
     const lv = LEVELS[this.level];
     $('#game').style.setProperty('--lv', this.mode === 'local' ? 'var(--gold)' : this.mode === 'online' ? 'var(--lv-easy)' : lv.color);
-    $('#modeChip').textContent = (this.mode === 'local' ? 'Pass & Play · 2 players' : this.mode === 'online' ? 'Online · vs a friend' : `vs ${lv.name} · ${lv.who}`) + (this.fog ? ' · Fog Mode' : '');
+    $('#modeChip').textContent = (this.mode === 'local' ? 'Pass & Play · 2 players' : this.mode === 'online' ? 'Online · vs a friend' + ({ even: ' · even teams', none: ' · normal chess' }[Online.deal()] || '') : `vs ${lv.name} · ${lv.who}`) + (this.fog ? ' · Fog Mode' : '');
     if (cfg.reveal) {
       this.board.clear();
       this.board.setPieces(this.s, { anim: false });
@@ -568,7 +568,7 @@ function hasOracle(c) { return !!(G.s && G.s.b.some(p => p && p.t === 'oracle' &
 /* Can the viewer read the rules of side c's wildcard type t? Own pieces, the Oracle, and (in a draft)
    every card that was offered to you, including the ones you passed to your opponent. */
 function seenInDraft(c, t) { const v = viewerSide(); return !!(G.known && G.known[v] && G.known[v].includes(t)) && v !== c; }
-function knowsType(c, t) { const v = viewerSide(); return !!G.over || v === c || hasOracle(v) || seenInDraft(c, t); }
+function knowsType(c, t) { const v = viewerSide(); return !!G.over || v === c || (G.wild[v] || []).includes(t) || hasOracle(v) || seenInDraft(c, t); }
 function canAct() {
   return !G.busy && !G.over && !G.intro && !G.passing && $('#curtain').hidden &&
     (G.mode === 'local' ? G.view === G.s.turn : G.s.turn === G.human);
@@ -688,12 +688,15 @@ function renderWildInfo() {
   const local = G.mode === 'local';
   const row = (t, c) => {
     const w = WILD[t], k = knowsType(c, t), tag = (local || G.over ? sideName(c) : c === G.human ? 'Yours' : 'Theirs') +
-      (k && !G.over && c !== viewerSide() ? (seenInDraft(c, t) ? ' · seen in draft' : ' · Oracle') : '');
+      (k && !G.over && c !== viewerSide() ? ((G.wild[viewerSide()] || []).includes(t) ? ' · same as yours' : seenInDraft(c, t) ? ' · seen in draft' : ' · Oracle') : '');
     return `<div class="wi ${k ? '' : 'theirs'}" style="--acc:${w.accent}"><div class="wi-art">${pieceSVG(t, c)}</div>
       <div><h4>${w.name}<small>${tag}</small></h4><p>${k ? w.desc : 'Unknown. Watch what it does.'}</p></div></div>`;
   };
   const first = local ? G.view : G.human;
-  const html = [first, opp(first)].map(c => G.wild[c].map(t => row(t, c)).join('')).join('');
+  // Even teams: a wildcard both sides hold is listed once, as "Both sides".
+  const both = t => G.wild[first].includes(t) && G.wild[opp(first)].includes(t);
+  const html = [first, opp(first)].map(c => G.wild[c].map(t => (!both(t) ? row(t, c) : c === first ? row(t, c).replace(/<small>[^<]*<\/small>/, '<small>Both sides</small>') : '')).join('')).join('') ||
+    '<p class="reveal-wait">Normal chess: no wildcards in this game.</p>';
   if ($('#wildInfo').innerHTML !== html) $('#wildInfo').innerHTML = html;
 }
 

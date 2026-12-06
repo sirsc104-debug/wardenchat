@@ -1,4 +1,4 @@
-Build the back end for Wildcard Chess's online play: two signed-in Warden Chat players playing one game from two devices, joined by a 5-letter code. The server deals both sides' wildcards and keeps the moves in order; the game's own engine checks the rules on each device.
+Build the back end for Wildcard Chess's online play: two signed-in Warden Chat players playing one game from two devices, joined by a 5-letter code. The server deals both sides' wildcards (random, even teams with the same wildcards for both sides, or normal chess with none, as the host chooses) and keeps the moves in order; the game's own engine checks the rules on each device.
 
 The full contract is pasted below this prompt, between the two `=====` lines (it is also `projects/wildcard-chess/docs/ONLINE-WCC.md` in `sirsc104-debug/wardenchat`, branch `claude/nifty-maxwell-ugf318`). Read it fully first and build exactly what it specifies: names, parameters, JSON keys and error codes. The game's front end (`projects/wildcard-chess/js/online.js`) is already built against it, so don't change the interface; if something in it can't work, stop and say what and why.
 
@@ -7,7 +7,7 @@ Where it goes: one new migration in `sirsc104-debug/warden-chat`, with the same 
 What to build (the checklist at the end of the contract is the definition of done):
 1. `wcc_online_games` and `wcc_online_moves`, readable only by the two players through the functions.
 2. The nine functions (create and join take the player's equipped `avatar`, stored only if they own it): `wcc_online_create`, `wcc_online_join`, `wcc_online_state`, `wcc_online_move`, `wcc_online_finish`, `wcc_online_resign`, `wcc_online_cancel`, `wcc_online_claim` (and the state shape every one of them returns), with the 30-minute expiry of waiting games and the 3-game limit.
-3. Server-side dealing exactly as in "The setup": distinct wildcard ids, each legendary with probability 0.05, slots never on the king's square, the host's colour random.
+3. Server-side dealing exactly as in "The setup", for each of the three `deal` values (`random`, `even`, `none`): distinct wildcard ids, each legendary with probability 0.05, slots never on the king's square, for `even` the same ids for both sides with Black's slots mirrored (`xor 56`), for `none` no wildcards; the host's colour random. If `wcc_online_create` already exists with three parameters, replace it with the four-parameter version (see the contract).
 4. `wcc_online_move` locks the game row; turn order follows `next_turn` (two moves in a row by one colour are normal for extra turns).
 5. Tests like the DDR ones (native PostgreSQL, no Docker), with the existing tests still passing.
 
@@ -32,7 +32,8 @@ functions with `set search_path = public, pg_temp`; the session check
 ## How it works, and what the server trusts
 
 - **The server deals.** It picks both sides' wildcards and the squares they replace when the game is
-  created, so neither player can choose their own hand. Both clients build the same starting position
+  created, so neither player can choose their own hand. The host picks how: random wildcards, even
+  teams (the same wildcards for both sides) or normal chess (none). Both clients build the same starting position
   from that `setup`.
 - **The server keeps order, the clients keep the rules.** The server stores the moves in order and
   checks that the player sending a move is the one whose turn it is and that they are in sync. It does
@@ -76,10 +77,25 @@ A `waiting` game more than 30 minutes old counts as `cancelled`. A player has at
 ## The setup
 
 ```jsonc
-{ "wild": { "w": ["bomber"], "b": ["void"] },        // wildcard ids, all distinct across both sides
+{ "deal": "random",                                   // "random", "even" or "none" (see below)
+  "wild": { "w": ["bomber"], "b": ["void"] },         // wildcard ids
   "slots": { "w": [11], "b": [51] },                  // the square each wildcard replaces, same order
   "fog": false }
 ```
+
+`deal` is the host's choice (the `deal` parameter of `wcc_online_create`) and decides how the armies
+are dealt:
+
+- **`random`** (the default): each side gets `wildcards` ids, **all distinct across both sides**, and
+  its own random slots (below).
+- **`even`** (even teams): `wildcards` distinct ids, and **both sides get the same list in the same
+  order**: `wild.b` equals `wild.w`. White's slots are random (below); Black's are White's mirrored,
+  each `slot xor 56` (the same file on the opposite side: 11 = d2 → 51 = d7, 0 = a1 → 56 = a8), so the
+  two armies are exact mirror images.
+- **`none`** (normal chess): `wild` is `{ "w": [], "b": [] }` and `slots` is `{ "w": [], "b": [] }`;
+  the `wildcards` parameter is ignored.
+
+The rules for picking ids and slots:
 
 - `wildcards` (1 to 3) per side. Each wildcard is, independently, **legendary with probability 0.05**
   (one of: dragon, archangel, timelord, blackhole, zeus) and otherwise one of the 50 common ids:
@@ -115,9 +131,14 @@ Every function returning a game returns the **state** below for that game, from 
   "opponent_seen": 2 }                                           // seconds since the opponent's last state call; null while waiting
 ```
 
-### `wcc_online_create(wildcards integer, fog boolean, avatar text default null) returns json`
-Makes a `waiting` game with a fresh code and setup; the caller is the host, at a random colour. Errors:
-`wcc_bad_setup` (wildcards not 1–3), `wcc_too_many_games`.
+### `wcc_online_create(wildcards integer, fog boolean, avatar text default null, deal text default 'random') returns json`
+Makes a `waiting` game with a fresh code and setup dealt as `deal` says (null counts as `random`);
+the caller is the host, at a random colour. Errors: `wcc_bad_setup` (`deal` not `random`, `even` or
+`none`, or wildcards not 1–3 when `deal` isn't `none`), `wcc_too_many_games`.
+
+If an earlier migration already created `wcc_online_create` with three parameters, drop that version
+in the new migration (`drop function if exists public.wcc_online_create(integer, boolean, text)`) so
+only the four-parameter one exists: with both, the API can't tell which one a call means.
 
 ### `wcc_online_join(code text, avatar text default null) returns json`
 Joins a `waiting` game by code (case-insensitive) as the other colour; status becomes `playing`.
@@ -153,8 +174,9 @@ wins, reason `timeout`. Otherwise `wcc_opponent_here`.
 
 1. The two tables (RLS on, no grants), the nine functions above with exact names, parameters, JSON keys
    and error codes; only the two players can read a game; avatars stored only when owned.
-2. Setups follow "The setup" exactly (distinct ids, 5% legendary, slots never the king's square).
-3. Tests: create/join/expire/cancel, the 3-game limit, turn order with `next_turn` (including two moves
+2. Setups follow "The setup" exactly for all three deals (distinct ids, 5% legendary, slots never the
+   king's square; `even`: the same ids for both sides and Black's slots White's xor 56; `none`: empty).
+3. Tests: create/join/expire/cancel, each `deal` (and a bad one), the 3-game limit, turn order with `next_turn` (including two moves
    in a row by the same colour), out-of-sync and game-over errors, finish agreement and disputes,
    resign, claim after 120 s and not before, and that a third account can't see or touch the game.
 4. Deploy to the Warden Chat project once SirSC says so.

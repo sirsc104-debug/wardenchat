@@ -8,7 +8,21 @@ const Online = (() => {
   const q = s => document.querySelector(s);
   const POLL_MS = 1500;
   let game = null;          // the latest state for the game in progress (or waiting)
-  let timer = 0, polling = false, token = 0, count = 1, fog = false;
+  let timer = 0, polling = false, token = 0, count = 1, fog = false, deal = 'random';
+  /* How the armies are dealt: 'random' (each side its own secret wildcards), 'even' (both sides the same
+     wildcards on mirrored squares) or 'none' (normal chess). */
+  const DEALS = { random: 'Random', even: 'Even teams', none: 'Normal chess' };
+  const DEAL_NOTES = {
+    random: 'Each side gets its own wildcards. You can read yours; theirs stay secret.',
+    even: 'Both sides get the same wildcards on mirrored squares, so it\u2019s a fair fight and you both know the rules.',
+    none: 'Standard chess, no wildcards.',
+  };
+  const dealOf = st => (st && st.setup && DEALS[st.setup.deal] ? st.setup.deal : 'random');
+  function describe(st) {
+    const d = dealOf(st), n = st.setup.wild.w.length, fogTxt = st.setup.fog ? ', in the fog' : '';
+    if (d === 'none') return `normal chess${fogTxt}`;
+    return `${n} wildcard${n > 1 ? 's' : ''} each${d === 'even' ? ', the same for both sides' : ''}${fogTxt}`;
+  }
   const ERR = {
     wcc_no_such_game: 'No game has that code. Check it with your friend.',
     wcc_game_full: 'That game already has two players.',
@@ -34,27 +48,29 @@ const Online = (() => {
       box.innerHTML = `<div class="ol-wait"><p class="ol-k">Your game code</p><div class="ol-code" id="olCode">${game.code}</div>
         <button type="button" class="btn small" data-ol="copy"><span>Copy code</span></button>
         <p class="ol-note">Waiting for your friend. They open <b>Online</b>, choose <b>Join</b> and type this code.<span class="thinking"><i></i><i></i><i></i></span></p>
-        <p class="ol-note small">You'll play ${game.color === 'w' ? 'White' : 'Black'}, ${game.setup.wild.w.length} wildcard${game.setup.wild.w.length > 1 ? 's' : ''} each${game.setup.fog ? ', in the fog' : ''}.</p>
+        <p class="ol-note small">You'll play ${game.color === 'w' ? 'White' : 'Black'}: ${describe(game)}.</p>
         <button type="button" class="btn ghost small" data-ol="cancel"><span>Cancel</span></button></div>`;
       return;
     }
     const seg = (id, vals, cur) => `<div class="seg" id="${id}">${vals.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
     box.innerHTML = `<div class="ol-cols">
-      <div class="ol-card"><h3>Create a game</h3><p class="ol-note">You'll get a code to send a friend. The server deals both sides' wildcards.</p>
-        <div class="opt"><span class="opt-l">Wildcards each</span>${seg('olCount', [[1, '1'], [2, '2'], [3, '3']], count)}</div>
+      <div class="ol-card"><h3>Create a game</h3><p class="ol-note">You'll get a code to send a friend. The server deals both sides' armies.</p>
+        <div class="opt"><span class="opt-l">Armies</span>${seg('olDeal', Object.entries(DEALS), deal)}</div>
+        <p class="ol-note small ol-deal-note">${DEAL_NOTES[deal]}</p>
+        ${deal === 'none' ? '' : `<div class="opt"><span class="opt-l">Wildcards each</span>${seg('olCount', [[1, '1'], [2, '2'], [3, '3']], count)}</div>`}
         <div class="opt"><span class="opt-l">Fog of war</span>${seg('olFog', [[0, 'Off'], [1, 'On']], fog ? 1 : 0)}</div>
         <button type="button" class="btn primary" data-ol="create"><span>Create game</span></button></div>
       <div class="ol-card"><h3>Join a game</h3><p class="ol-note">Type the code your friend sent you.</p>
         <form id="olJoin" class="ol-join"><input id="olCodeIn" maxlength="5" autocomplete="off" spellcheck="false" placeholder="ABCDE" aria-label="Game code">
         <button class="btn primary" type="submit"><span>Join</span></button></form></div>
     </div>${msg ? `<p class="ol-err" role="alert">${esc(msg)}</p>` : ''}
-    <p class="ol-note small">Online games don't earn coins yet. Your wildcard's rules are shown to you; your friend's stay hidden, just like against the computer.</p>`;
+    <p class="ol-note small">Online games don't earn coins yet. With random wildcards, yours are shown to you and your friend's stay hidden, just like against the computer.</p>`;
   }
 
   /* ---------- talking to the server ---------- */
   function call(fn, p) { return Account.rpc(fn, p); }
   function create() {
-    call('wcc_online_create', { wildcards: count, fog, avatar: Look.current().avatar }).then(st => { game = st; render(); startPolling(); }, e => render(err(e)));
+    call('wcc_online_create', { wildcards: count, fog, avatar: Look.current().avatar, deal }).then(st => { game = st; render(); startPolling(); }, e => render(err(e)));
   }
   function join(code) {
     call('wcc_online_join', { code: code.trim().toUpperCase(), avatar: Look.current().avatar }).then(st => { game = st; begin(); }, e => render(err(e)));
@@ -154,10 +170,11 @@ const Online = (() => {
 
   function init() {
     document.addEventListener('click', e => {
-      const t = e.target.closest('[data-ol], #olCount button, #olFog button');
+      const t = e.target.closest('[data-ol], #olCount button, #olFog button, #olDeal button');
       if (!t) return;
       if (t.closest('#olCount')) { count = +t.dataset.v; render(); return; }
       if (t.closest('#olFog')) { fog = t.dataset.v === '1'; render(); return; }
+      if (t.closest('#olDeal')) { deal = t.dataset.v; render(); return; }
       const a = t.dataset.ol;
       if (a === 'create') create();
       else if (a === 'cancel') cancel();
@@ -175,5 +192,5 @@ const Online = (() => {
   /* Leaving the game screen for good. */
   function leave() { stop(); game = null; }
   return { init, render, moved, resign, leave, oppName, oppMember: () => !!(them() && them().member),
-    oppAvatar: () => (them() && AVATARS[them().avatar] ? them().avatar : 'king'), renderPresence, get active() { return !!game; } };
+    oppAvatar: () => (them() && AVATARS[them().avatar] ? them().avatar : 'king'), renderPresence, deal: () => dealOf(game), get active() { return !!game; } };
 })();

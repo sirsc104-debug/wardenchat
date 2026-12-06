@@ -116,12 +116,17 @@
   const games = {};   // in memory only: a demo game lasts as long as the page
   const BOT = { username: 'Rook_Rival', member: true, avatar: 'dragon' };
   const LEG = ['dragon', 'archangel', 'timelord', 'blackhole', 'zeus'];
-  function dealSetup(n, fog) {
+  function dealSetup(n, fog, deal) {
     const commons = WILD_IDS.filter(t => !LEG.includes(t)).sort(() => Math.random() - 0.5), legs = LEG.slice().sort(() => Math.random() - 0.5);
     const pick = () => (Math.random() < 0.05 && legs.length ? legs.pop() : commons.pop());
+    if (deal === 'none') return { deal, wild: { w: [], b: [] }, slots: { w: [], b: [] }, fog: !!fog };
+    if (deal === 'even') {   // the same wildcards for both sides, Black's on White's squares mirrored (q ^ 56)
+      const ids = Array.from({ length: n }, pick), sw = ENG.pickSlots('w', n);
+      return { deal, wild: { w: ids, b: ids.slice() }, slots: { w: sw, b: sw.map(q => q ^ 56) }, fog: !!fog };
+    }
     const wild = { w: [], b: [] };
     for (let i = 0; i < n; i++) { wild.w.push(pick()); wild.b.push(pick()); }
-    return { wild, slots: { w: ENG.pickSlots('w', n), b: ENG.pickSlots('b', n) }, fog: !!fog };
+    return { deal: 'random', wild, slots: { w: ENG.pickSlots('w', n), b: ENG.pickSlots('b', n) }, fog: !!fog };
   }
   const code = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
   function stateOf(g, uid, since) {
@@ -163,10 +168,10 @@
     if (!u) return fail('wcc_not_signed_in');
     const id = u.id;
     if (fn === 'wcc_online_create') {
-      const n = b.wildcards | 0;
-      if (n < 1 || n > 3) return fail('wcc_bad_setup');
+      const deal = b.deal == null ? 'random' : b.deal, n = b.wildcards | 0;
+      if (!['random', 'even', 'none'].includes(deal) || (deal !== 'none' && (n < 1 || n > 3))) return fail('wcc_bad_setup');
       const hostWhite = Math.random() < 0.5;
-      const g = { id: 'g-' + Date.now(), code: code(), setup: dealSetup(n, b.fog), status: 'waiting', turn: 'w', moves: [], result: null, created: Date.now(),
+      const g = { id: 'g-' + Date.now(), code: code(), setup: dealSetup(n, b.fog, deal), status: 'waiting', turn: 'w', moves: [], result: null, created: Date.now(),
         white: hostWhite ? id : 'bot', black: hostWhite ? 'bot' : id, botColor: hostWhite ? 'b' : 'w' };
       g.avatars = { [id]: ownsAvatar(id, b.avatar) };
       games[g.id] = g;
